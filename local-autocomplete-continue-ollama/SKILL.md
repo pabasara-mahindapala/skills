@@ -8,7 +8,8 @@ description: Maintain the local tab-autocomplete setup in VS Code - the Continue
 VS Code shows grey inline suggestions (Tab to accept) from a model running on this Mac. Nothing leaves the machine. Set up to replace Supermaven (sunset) and capped Copilot free plan.
 
 ```
-VS Code ── Continue extension ──HTTP──> Ollama (127.0.0.1:11434) ──> qwen2.5-coder:1.5b-base (GPU)
+VS Code ── Continue extension ──HTTP──> Ollama (127.0.0.1:11434) ──> qwen2.5-coder:7b-base (GPU, default)
+                                                                    qwen2.5-coder:1.5b-base (fallback)
 ```
 
 ## Current setup
@@ -18,18 +19,26 @@ VS Code ── Continue extension ──HTTP──> Ollama (127.0.0.1:11434) ─
 | Ollama | Homebrew formula, service `sh.brew.ollama` (starts at login), listens on `127.0.0.1:11434` only |
 | Ollama log | `/opt/homebrew/var/log/ollama.log` (one `POST "/api/generate"` line per suggestion) |
 | Models on disk | `~/.ollama/models/` |
-| Model in use | `qwen2.5-coder:1.5b-base` (986 MB, ~1.3 GB loaded at 8K context, 100% GPU) |
+| Models | Default `qwen2.5-coder:7b-base` (4.7 GB, 4.8 GB loaded at 8K context, 100% GPU), chosen 2026-11-10. Fallback `qwen2.5-coder:1.5b-base` (986 MB, 1.3 GB loaded) for low-memory times; pick it in the Autocomplete dropdown |
 | Continue config | `~/.continue/config.yaml` (Continue reloads it on save, no window reload needed) |
 | VS Code settings | `~/Library/Application Support/Code/User/settings.json`: `"continue.telemetryEnabled": false`, `github.copilot.enable` all `false` (stops Copilot fighting over Tab). Next Edit left at default (on). |
 | Setup runbook | `~/checkpoints/continue-ollama/runbook.md` |
 
-Current `~/.continue/config.yaml`:
+Current `~/.continue/config.yaml` (the first `autocomplete` model is the default if Continue loses the dropdown choice):
 
 ```yaml
 name: Local
 version: 1.0.0
 schema: v1
 models:
+  - name: Qwen2.5-Coder 7B (local)
+    provider: ollama
+    model: qwen2.5-coder:7b-base
+    apiBase: http://localhost:11434
+    roles:
+      - autocomplete
+    defaultCompletionOptions:
+      keepAlive: 900   # seconds the model stays loaded after the last request
   - name: Qwen2.5-Coder 1.5B (local)
     provider: ollama
     model: qwen2.5-coder:1.5b-base
@@ -37,8 +46,10 @@ models:
     roles:
       - autocomplete
     defaultCompletionOptions:
-      keepAlive: 900   # seconds the model stays loaded after the last request
+      keepAlive: 900
 ```
+
+Backups from the 7B switch: `config.yaml.bak-20261110` (1.5B only), `config.yaml.bak-20261110-step7`.
 
 ## Rules that matter
 
@@ -71,7 +82,14 @@ models:
 6. **Compare with the 1.5B baseline** below. If the 7B is too slow or too heavy alongside WSO2 servers and Docker (24 GB machine), switch `model:` back.
 7. **Free disk** for a model you no longer want: `ollama rm <tag>`.
 
-Baseline for `qwen2.5-coder:1.5b-base` (M4 Pro, 24 GB), 45 VS Code requests: min 50 ms, median 394 ms, p90 440 ms, cold load ~1.5 s; FIM test 143 tok/s; 1.1 GB at 4K context, 1.3 GB at 8K.
+Measured baselines (M4 Pro, 24 GB, real VS Code requests from the Ollama log):
+
+| Model | Requests | Min / median / p90 / max | Cold load | FIM tok/s | Loaded (8K ctx) |
+|---|---|---|---|---|---|
+| `qwen2.5-coder:1.5b-base` | 45 (2026-10-28) | 50 / 394 / 440 / ~440 ms | ~1.5 s | ~140 | 1.3 GB |
+| `qwen2.5-coder:7b-base` | 137 (2026-11-10) | 127 / 497 / 828 / 912 ms | ~5 s | ~47 | 4.8 GB (RSS 4.5 GB) |
+
+The 7B ran alongside 3 Docker containers and 3 WSO2/Java processes with 40% system memory free. A few `500`s in the log with "cancel task" right after are requests Continue cancelled because you kept typing; harmless.
 
 Candidates checked 2026-10-28 (FIM-capable, from the Ollama registry): `qwen2.5-coder:7b-base` 4.68 GB Apache 2.0; `qwen2.5-coder:3b-base` 1.93 GB but **Qwen Research License, non-commercial only** (not for work use); `codegemma:2b` 1.55 GB; `starcoder2:3b` 1.71 GB. General chat models (qwen2.5, qwen3, llama3.2, gemma3, granite3.3, phi4-mini) have no FIM template, so they don't work for autocomplete. Use is mostly prose (emails, case comments in Markdown).
 
